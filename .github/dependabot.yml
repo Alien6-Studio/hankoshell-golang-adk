@@ -9,7 +9,11 @@ updates:
         patterns:
           - "*"
   - package-ecosystem: gomod
-    directory: /
+    # The PostgreSQL integration module replaces the root module, so both
+    # go.mod files have to move together.
+    directories:
+      - /
+      - /integration/postgres
     schedule:
       interval: weekly
     groups:
