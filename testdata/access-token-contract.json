@@ -1,6 +1,6 @@
 {
   "now": 1900000000,
-  "base": {"sub":"user-123","aud":"trunx-api","hanko_token_use":"access","iat":1899999970,"exp":1900000300},
+  "base": {"sub":"user-123","aud":"demo-api","hanko_token_use":"access","iat":1899999970,"exp":1900000300},
   "cases": [
     {"name":"valid access","valid":true},
     {"name":"ID token confusion","claims":{"hanko_token_use":"id"}},
