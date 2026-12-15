@@ -3,10 +3,13 @@ package hankoadk
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -133,6 +136,85 @@ func TestTokenClientValidatesInputsBeforeSending(t *testing.T) {
 	for _, exchange := range []TokenExchange{{}, {SubjectToken: "subject", Audience: "api"}, {SubjectToken: "subject", Scopes: []string{"read"}}, {SubjectToken: "subject", Audience: "api", Scopes: []string{"read"}, ActorToken: " "}} {
 		if _, err := client.ExchangeToken(context.Background(), exchange); err == nil {
 			t.Fatal("accepted unbounded exchange")
+		}
+	}
+}
+
+func TestTokenClientWorkloadAssertionAndTaskContext(t *testing.T) {
+	var issuer string
+	var requests []url.Values
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "openid-configuration") {
+			_ = json.NewEncoder(w).Encode(map[string]string{"issuer": issuer, "token_endpoint": issuer + "/token"})
+			return
+		}
+		_ = r.ParseForm()
+		requests = append(requests, r.PostForm)
+		_, _ = w.Write([]byte(`{"access_token":"token","token_type":"Bearer","expires_in":300,"issued_token_type":"` + accessTokenType + `"}`))
+	}))
+	defer server.Close()
+	issuer = server.URL + "/realms/shared"
+	path := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(path, []byte("projected-1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewTokenClient(ClientConfig{Issuer: issuer, ClientID: "example-workload"}, TokenClientOptions{ClientAssertion: FileClientAssertion(path)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.ClientCredentials(context.Background(), []string{"read"}); err != nil {
+		t.Fatal(err)
+	}
+	// The kubelet rotates the projected token in place.
+	if err := os.WriteFile(path, []byte("projected-2"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.ExchangeToken(context.Background(), TokenExchange{SubjectToken: "subject", ActorToken: "actor", Audience: "example-api", Scopes: []string{"read"}, TaskContext: "approval-reference"}); err != nil {
+		t.Fatal(err)
+	}
+	want := []url.Values{
+		{"grant_type": {"client_credentials"}, "scope": {"read"}, "client_id": {"example-workload"}, "client_assertion_type": {jwtBearerAssertion}, "client_assertion": {"projected-1"}},
+		{"grant_type": {"urn:ietf:params:oauth:grant-type:token-exchange"}, "subject_token": {"subject"}, "subject_token_type": {accessTokenType}, "requested_token_type": {accessTokenType}, "actor_token": {"actor"}, "actor_token_type": {accessTokenType}, "audience": {"example-api"}, "scope": {"read"}, "task_context": {"approval-reference"}, "client_id": {"example-workload"}, "client_assertion_type": {jwtBearerAssertion}, "client_assertion": {"projected-2"}},
+	}
+	if !reflect.DeepEqual(requests, want) {
+		t.Errorf("requests %+v, want %+v", requests, want)
+	}
+	for _, exchange := range []TokenExchange{{SubjectToken: "subject", Audience: "api", Scopes: []string{"read"}, TaskContext: "approval"}, {SubjectToken: "subject", ActorToken: "actor", Audience: "api", Scopes: []string{"read"}, TaskContext: " approval"}} {
+		if _, err := client.ExchangeToken(context.Background(), exchange); err == nil {
+			t.Fatal("accepted unbound task context")
+		}
+	}
+	missing, _ := NewTokenClient(ClientConfig{Issuer: issuer, ClientID: "example-workload"}, TokenClientOptions{ClientAssertion: FileClientAssertion(filepath.Join(t.TempDir(), "absent"))})
+	if _, err := missing.ClientCredentials(context.Background(), nil); err == nil || strings.Contains(err.Error(), "absent") {
+		t.Fatalf("unsafe missing assertion: %v", err)
+	}
+	if _, err := NewTokenClient(ClientConfig{Issuer: issuer, ClientID: "agent", ClientSecret: "synthetic"}, TokenClientOptions{ClientAssertion: FileClientAssertion(path)}); err == nil {
+		t.Fatal("accepted two client credentials")
+	}
+}
+
+func TestTokenClientReportsBoundedRefusals(t *testing.T) {
+	for body, want := range map[string]TokenError{
+		`{"error":"invalid_request","error_description":"task_policy_denied"}`:               {Status: 400, Code: "invalid_request", Reason: "task_policy_denied"},
+		`{"error":"invalid_grant","error_description":"Token is not active for user alice"}`: {Status: 400, Code: "invalid_grant"},
+		`private provider detail`: {Status: 400},
+	} {
+		var issuer string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "openid-configuration") {
+				_ = json.NewEncoder(w).Encode(map[string]string{"issuer": issuer, "token_endpoint": issuer + "/token"})
+				return
+			}
+			w.WriteHeader(400)
+			_, _ = w.Write([]byte(body))
+		}))
+		issuer = server.URL + "/realms/shared"
+		client, _ := NewTokenClient(ClientConfig{Issuer: issuer, ClientID: "agent", ClientSecret: "synthetic"}, TokenClientOptions{})
+		_, err := client.ClientCredentials(context.Background(), nil)
+		server.Close()
+		var failure *TokenError
+		if !errors.As(err, &failure) || *failure != want || strings.Contains(err.Error(), "alice") || strings.Contains(err.Error(), "private") {
+			t.Fatalf("refusal %q: %v", body, err)
 		}
 	}
 }

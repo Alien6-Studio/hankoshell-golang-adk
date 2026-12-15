@@ -7,19 +7,68 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"regexp"
 	"strings"
 )
 
-const accessTokenType = "urn:ietf:params:oauth:token-type:access_token"
+const (
+	accessTokenType    = "urn:ietf:params:oauth:token-type:access_token"
+	jwtBearerAssertion = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+	maxAssertionBytes  = 64 * 1024
+)
 
 // ClientSecretSource resolves the current server-side credential on each grant.
 type ClientSecretSource func(context.Context) (string, error)
 
-// TokenClientOptions configures backend token requests, without persisting secrets.
-type TokenClientOptions struct {
-	HTTPClient   *http.Client
-	ClientSecret ClientSecretSource
+// ClientAssertionSource resolves a fresh signed client assertion on each grant,
+// such as a projected Kubernetes service-account token for a federated client.
+type ClientAssertionSource func(context.Context) (string, error)
+
+// FileClientAssertion re-reads a projected token on each grant so kubelet rotation applies.
+func FileClientAssertion(path string) ClientAssertionSource {
+	return func(context.Context) (string, error) {
+		file, err := os.Open(path)
+		if err != nil {
+			return "", fmt.Errorf("read Hanko client assertion")
+		}
+		defer func() { _ = file.Close() }()
+		data, err := io.ReadAll(io.LimitReader(file, maxAssertionBytes+1))
+		if err != nil || len(data) > maxAssertionBytes {
+			return "", fmt.Errorf("read Hanko client assertion")
+		}
+		return strings.TrimSpace(string(data)), nil
+	}
 }
+
+// TokenClientOptions configures backend token requests, without persisting secrets.
+// A client authenticates with exactly one of a client secret or a client assertion.
+type TokenClientOptions struct {
+	HTTPClient      *http.Client
+	ClientSecret    ClientSecretSource
+	ClientAssertion ClientAssertionSource
+}
+
+// TokenError reports a refused grant with only the bounded OAuth error code and
+// reason, such as the bounded-delegation "task_policy_denied"; never the response body.
+type TokenError struct {
+	Status int
+	Code   string
+	Reason string
+}
+
+func (e *TokenError) Error() string {
+	message := fmt.Sprintf("hanko token request returned status %d", e.Status)
+	if e.Code != "" {
+		message += ": " + e.Code
+	}
+	if e.Reason != "" {
+		message += " (" + e.Reason + ")"
+	}
+	return message
+}
+
+var oauthErrorCode = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 
 // TokenSet deliberately excludes refresh tokens, ID tokens and provider extensions.
 // Resource servers must independently verify AccessToken with their own audience.
@@ -38,6 +87,9 @@ type TokenExchange struct {
 	Audience     string
 	Scopes       []string
 	ActorToken   string
+	// TaskContext is the single-use task approval reference, for audiences under
+	// the task-bound bounded-delegation profile. It requires an ActorToken.
+	TaskContext string
 }
 
 // TokenClient performs client-credentials and RFC 8693 grants through Hanko.
@@ -52,8 +104,9 @@ func NewTokenClient(config ClientConfig, options TokenClientOptions) (*TokenClie
 	if err != nil {
 		return nil, err
 	}
-	if config.ClientSecret == "" && options.ClientSecret == nil {
-		return nil, fmt.Errorf("hanko backend grants require a client secret")
+	secret := config.ClientSecret != "" || options.ClientSecret != nil
+	if secret == (options.ClientAssertion != nil) {
+		return nil, fmt.Errorf("hanko backend grants require exactly one of a client secret or a client assertion")
 	}
 	return &TokenClient{config: config, options: options}, nil
 }
@@ -84,20 +137,47 @@ func (c *TokenClient) ExchangeToken(ctx context.Context, exchange TokenExchange)
 		body.Set("actor_token", exchange.ActorToken)
 		body.Set("actor_token_type", accessTokenType)
 	}
+	if exchange.TaskContext != "" {
+		if exchange.ActorToken == "" || strings.TrimSpace(exchange.TaskContext) != exchange.TaskContext || len(exchange.TaskContext) > 1024 {
+			return TokenSet{}, fmt.Errorf("hanko task context requires an actor token and a bounded reference")
+		}
+		body.Set("task_context", exchange.TaskContext)
+	}
 	return c.request(ctx, body, true)
 }
 
-func (c *TokenClient) request(ctx context.Context, body url.Values, exchange bool) (TokenSet, error) {
+func (c *TokenClient) authenticate(ctx context.Context, body url.Values) error {
+	body.Set("client_id", c.config.ClientID)
+	if c.options.ClientAssertion != nil {
+		assertion, err := c.options.ClientAssertion(ctx)
+		if err != nil {
+			return fmt.Errorf("resolve Hanko client assertion: %w", err)
+		}
+		if assertion = strings.TrimSpace(assertion); assertion == "" || len(assertion) > maxAssertionBytes {
+			return fmt.Errorf("hanko backend grants require a client assertion")
+		}
+		body.Set("client_assertion_type", jwtBearerAssertion)
+		body.Set("client_assertion", assertion)
+		return nil
+	}
 	secret := c.config.ClientSecret
 	if c.options.ClientSecret != nil {
 		var err error
 		secret, err = c.options.ClientSecret(ctx)
 		if err != nil {
-			return TokenSet{}, fmt.Errorf("resolve Hanko client secret: %w", err)
+			return fmt.Errorf("resolve Hanko client secret: %w", err)
 		}
 	}
 	if strings.TrimSpace(secret) == "" {
-		return TokenSet{}, fmt.Errorf("hanko backend grants require a client secret")
+		return fmt.Errorf("hanko backend grants require a client secret")
+	}
+	body.Set("client_secret", strings.TrimSpace(secret))
+	return nil
+}
+
+func (c *TokenClient) request(ctx context.Context, body url.Values, exchange bool) (TokenSet, error) {
+	if err := c.authenticate(ctx, body); err != nil {
+		return TokenSet{}, err
 	}
 	options := &DiscoveryOptions{HTTPClient: c.options.HTTPClient}
 	metadata, err := Discover(ctx, c.config.Issuer, options)
@@ -108,8 +188,6 @@ func (c *TokenClient) request(ctx context.Context, body url.Values, exchange boo
 	if err != nil {
 		return TokenSet{}, err
 	}
-	body.Set("client_id", c.config.ClientID)
-	body.Set("client_secret", strings.TrimSpace(secret))
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(body.Encode()))
 	if err != nil {
 		return TokenSet{}, fmt.Errorf("create Hanko token request")
@@ -122,7 +200,7 @@ func (c *TokenClient) request(ctx context.Context, body url.Values, exchange boo
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
-		return TokenSet{}, fmt.Errorf("hanko token request returned status %d", response.StatusCode)
+		return TokenSet{}, tokenError(response)
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, maxDiscoveryDocumentBytes+1))
 	if err != nil || len(data) > maxDiscoveryDocumentBytes {
@@ -168,4 +246,21 @@ func scopeValue(scopes []string) (string, error) {
 		}
 	}
 	return strings.Join(unique, " "), nil
+}
+
+// tokenError keeps only well-formed OAuth codes so provider text never escapes.
+func tokenError(response *http.Response) error {
+	failure := &TokenError{Status: response.StatusCode}
+	var body struct {
+		Error       string `json:"error"`
+		Description string `json:"error_description"`
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, 4096))
+	if err == nil && json.Unmarshal(data, &body) == nil && oauthErrorCode.MatchString(body.Error) {
+		failure.Code = body.Error
+		if oauthErrorCode.MatchString(body.Description) {
+			failure.Reason = body.Description
+		}
+	}
+	return failure
 }
