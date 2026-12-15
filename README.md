@@ -21,6 +21,9 @@ plumbing.
   token source that never replays a single-use refresh token.
 - **API clients** for organizations, memberships, invitations, IAM administration,
   secret rotation and token exchange.
+- **Secretless workload identity**: backend grants authenticate with a projected
+  Kubernetes service-account token, and exchanges carry task-bound delegation
+  approvals with typed, bounded refusals.
 
 Writing TypeScript? The [TypeScript ADK](https://github.com/Alien6-Studio/hankoshell-typescript-adk)
 ships the same contract under the same version.
@@ -30,7 +33,7 @@ ships the same contract under the same version.
 Go 1.27.3 or later.
 
 ```sh
-go get github.com/Alien6-Studio/hankoshell-golang-adk@v0.7.2
+go get github.com/Alien6-Studio/hankoshell-golang-adk@v0.8.0
 ```
 
 ```go

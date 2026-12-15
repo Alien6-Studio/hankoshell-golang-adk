@@ -42,7 +42,13 @@ the backend and limit who can reach the rotation action.
 
 `NewTokenClient` supports client credentials and explicit RFC 8693 exchanges
 (`SubjectToken`, `Audience`, `Scopes`, optional `ActorToken`). Resolve rotating
-credentials with `TokenClientOptions.ClientSecret`. These helpers do not establish
+credentials with `TokenClientOptions.ClientSecret`, or authenticate without a secret
+with `TokenClientOptions.ClientAssertion`: `FileClientAssertion` re-reads a projected
+Kubernetes service-account token for a federated workload client on each grant.
+Set `TaskContext` to the single-use approval reference when the audience uses the
+task-bound delegation profile; it requires an `ActorToken`. A refused grant returns
+a `*TokenError` with the OAuth code and, when well formed, the bounded reason such
+as `task_policy_denied`; provider text is never included. These helpers do not establish
 delegation policy. Agent use requires issuer trust, bounded policy and end-to-end
 qualification of the Hanko facade and Keycloak extension. The facade currently
 forwards exchange inputs unchanged; do not assume it can exchange a Hanko re-signed
