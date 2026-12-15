@@ -2,7 +2,7 @@ module github.com/Alien6-Studio/hankoshell-golang-adk/integration/postgres
 
 go 1.27.0
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/Alien6-Studio/hankoshell-golang-adk v0.7.1
