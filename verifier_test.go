@@ -37,14 +37,14 @@ func TestVerifierAcceptsOnlyConfiguredIssuerAudienceAndAlgorithm(t *testing.T) {
 	issuer = server.URL
 
 	verifier, err := NewVerifier(context.Background(), ResourceServerConfig{
-		Issuer: issuer, Audience: "trunx-api",
+		Issuer: issuer, Audience: "demo-api",
 	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	claims := map[string]any{
 		"hanko_token_use": "access",
-		"iss":             issuer, "sub": "user-123", "aud": "trunx-api",
+		"iss":             issuer, "sub": "user-123", "aud": "demo-api",
 		"email": "user@example.test", "iat": time.Now().Add(-time.Minute).Unix(),
 		"exp": time.Now().Add(5 * time.Minute).Unix(),
 	}
@@ -175,7 +175,7 @@ func TestVerifierRejectsUninitializedAndMissingSubject(t *testing.T) {
 	}))
 	defer server.Close()
 	issuer = server.URL
-	verifier, err = NewVerifier(context.Background(), ResourceServerConfig{Issuer: issuer, Audience: "trunx-api"}, nil)
+	verifier, err = NewVerifier(context.Background(), ResourceServerConfig{Issuer: issuer, Audience: "demo-api"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func TestVerifierRejectsUninitializedAndMissingSubject(t *testing.T) {
 		t.Fatal("expected an empty token to fail")
 	}
 	missingSubject := signJWT(t, key, "RS256", map[string]any{
-		"iss": issuer, "aud": "trunx-api", "exp": time.Now().Add(5 * time.Minute).Unix(),
+		"iss": issuer, "aud": "demo-api", "exp": time.Now().Add(5 * time.Minute).Unix(),
 	})
 	if _, err := verifier.Verify(context.Background(), missingSubject); err == nil {
 		t.Fatal("expected a token without subject to fail")

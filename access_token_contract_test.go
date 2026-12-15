@@ -44,7 +44,7 @@ func TestSecurityAccessTokenContract(t *testing.T) {
 	}))
 	defer server.Close()
 	issuer = server.URL
-	v, err := NewVerifier(context.Background(), ResourceServerConfig{Issuer: issuer, Audience: "trunx-api"}, nil)
+	v, err := NewVerifier(context.Background(), ResourceServerConfig{Issuer: issuer, Audience: "demo-api"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

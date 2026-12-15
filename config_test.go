@@ -7,12 +7,12 @@ import (
 
 func TestNormalizeResourceServerConfig(t *testing.T) {
 	config, err := NormalizeResourceServerConfig(ResourceServerConfig{
-		Issuer: "https://auth.example.test/realms/demo/", Audience: " trunx-api ",
+		Issuer: "https://auth.example.test/realms/demo/", Audience: " demo-api ",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.Issuer != "https://auth.example.test/realms/demo" || config.Audience != "trunx-api" {
+	if config.Issuer != "https://auth.example.test/realms/demo" || config.Audience != "demo-api" {
 		t.Fatalf("unexpected config: %#v", config)
 	}
 }
@@ -29,7 +29,7 @@ func TestNormalizeIssuerRejectsInsecureRemoteIssuer(t *testing.T) {
 
 func TestLoadClientConfig(t *testing.T) {
 	environment := map[string]string{
-		EnvIssuer: "https://auth.example.test/realms/demo", EnvClientID: "trunx-cli",
+		EnvIssuer: "https://auth.example.test/realms/demo", EnvClientID: "demo-cli",
 	}
 	config, err := LoadClientConfig(func(key string) (string, bool) {
 		value, ok := environment[key]
@@ -38,15 +38,15 @@ func TestLoadClientConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.ClientID != "trunx-cli" || config.ClientSecret != "" {
+	if config.ClientID != "demo-cli" || config.ClientSecret != "" {
 		t.Fatalf("unexpected config: %#v", config)
 	}
 }
 
 func TestEnvironmentConfigLoaders(t *testing.T) {
 	t.Setenv(EnvIssuer, "https://auth.example.test/realms/demo")
-	t.Setenv(EnvClientID, "trunx-cli")
-	t.Setenv(EnvAudience, "trunx-api")
+	t.Setenv(EnvClientID, "demo-cli")
+	t.Setenv(EnvAudience, "demo-api")
 	if _, err := ClientConfigFromEnvironment(); err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func TestEnvironmentConfigLoaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.Audience != "trunx-api" {
+	if config.Audience != "demo-api" {
 		t.Fatalf("unexpected audience: %q", config.Audience)
 	}
 }

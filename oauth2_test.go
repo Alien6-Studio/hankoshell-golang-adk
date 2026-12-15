@@ -19,7 +19,7 @@ func TestNewOAuth2ConfigUsesDiscoveryAndPKCE(t *testing.T) {
 	issuer = server.URL
 
 	config, err := NewOAuth2Config(context.Background(), ClientConfig{
-		Issuer: issuer, ClientID: "trunx-cli",
+		Issuer: issuer, ClientID: "demo-cli",
 	}, "http://127.0.0.1:9231/callback", nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +47,7 @@ func TestNewOAuth2ConfigUsesDiscoveryAndPKCE(t *testing.T) {
 }
 
 func TestNewOAuth2ConfigRejectsInsecureRedirect(t *testing.T) {
-	_, err := normalizeRedirectURL("http://trunx.example.test/callback")
+	_, err := normalizeRedirectURL("http://app.example.test/callback")
 	if err == nil {
 		t.Fatal("expected an insecure remote redirect URL to fail")
 	}
