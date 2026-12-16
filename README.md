@@ -33,7 +33,7 @@ ships the same contract under the same version.
 Go 1.27.3 or later.
 
 ```sh
-go get github.com/Alien6-Studio/hankoshell-golang-adk@v0.8.0
+go get github.com/Alien6-Studio/hankoshell-golang-adk@v0.8.1
 ```
 
 ```go
