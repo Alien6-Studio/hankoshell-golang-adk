@@ -5,3 +5,4 @@ coverage.out
 /.attest/
 /artifacts/
 .attest/keys/
+/integration/postgres/postgres
