@@ -59,6 +59,7 @@ jobs:
     secrets:
       # GitHub requires the named reference; the sign-job environment supplies the value.
       ATTEST_SIGNING_KEY: ${{ secrets.ATTEST_SIGNING_KEY }}
+      ATTEST_ENTERPRISE_TOKEN: ${{ secrets.ATTEST_ENTERPRISE_TOKEN }}
     permissions:
       contents: read
       actions: read
